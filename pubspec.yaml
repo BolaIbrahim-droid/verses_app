@@ -1,0 +1,16 @@
+name: verses_app
+description: Verses
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_local_notifications: ^18.0.1
+  workmanager: ^0.9.0+3
+
+flutter:
+  uses-material-design: true
