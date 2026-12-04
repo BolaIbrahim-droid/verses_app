@@ -9,8 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_local_notifications: ^18.0.1
-  workmanager: ^0.9.0+3
+  flutter_local_notifications: 17.2.4
+  timezone: any
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/bible.json
