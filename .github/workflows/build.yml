@@ -1,4 +1,4 @@
-name: Build APK 
+name: Build APK
 on:
   workflow_dispatch:
   push:
@@ -15,14 +15,53 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Build
+      - name: Generate Android project
         run: |
           mkdir /tmp/keep && cp -r lib pubspec.yaml /tmp/keep/
           flutter create --platforms=android --project-name verses_app --org com.example .
           cp /tmp/keep/pubspec.yaml pubspec.yaml
           rm -rf lib test && cp -r /tmp/keep/lib lib
-          M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<application#<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <application#' $M
+      - name: Download Bible
+        run: |
+          mkdir -p assets
+          echo '{"ot":[],"nt":[]}' > assets/bible.json
+          cat > /tmp/conv.py << 'PY'
+          import json
+          AR = ["التكوين","الخروج","اللاويين","العدد","التثنية","يشوع","القضاة","راعوث","صموئيل الأول","صموئيل الثاني","الملوك الأول","الملوك الثاني","أخبار الأيام الأول","أخبار الأيام الثاني","عزرا","نحميا","أستير","أيوب","المزامير","الأمثال","الجامعة","نشيد الأنشاد","إشعياء","إرميا","مراثي إرميا","حزقيال","دانيال","هوشع","يوئيل","عاموس","عوبديا","يونان","ميخا","ناحوم","حبقوق","صفنيا","حجي","زكريا","ملاخي","متى","مرقس","لوقا","يوحنا","أعمال الرسل","رومية","كورنثوس الأولى","كورنثوس الثانية","غلاطية","أفسس","فيلبي","كولوسي","تسالونيكي الأولى","تسالونيكي الثانية","تيموثاوس الأولى","تيموثاوس الثانية","تيطس","فليمون","العبرانيين","يعقوب","بطرس الأولى","بطرس الثانية","يوحنا الأولى","يوحنا الثانية","يوحنا الثالثة","يهوذا","رؤيا يوحنا اللاهوتي"]
+          def vals(x):
+              return list(x.values()) if isinstance(x, dict) else list(x)
+          d = json.load(open("/tmp/arabicsv.json", encoding="utf-8"))
+          ot, nt = [], []
+          for i, b in enumerate(vals(d["books"])):
+              nr = int(b.get("nr", i + 1))
+              for c in vals(b["chapters"]):
+                  for v in vals(c["verses"]):
+                      t = " ".join(str(v["text"]).split())
+                      if t:
+                          (ot if nr <= 39 else nt).append("%s — %s %s: %s" % (t, AR[nr - 1], v["chapter"], v["verse"]))
+          print(len(ot), len(nt))
+          assert len(ot) > 20000 and len(nt) > 7000
+          json.dump({"ot": ot, "nt": nt}, open("assets/bible.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+          PY
+          (curl -fsSL https://api.getbible.net/v2/arabicsv.json -o /tmp/arabicsv.json && python3 /tmp/conv.py) || echo "Bible download failed, using built-in verses"
+      - name: Patch Android
+        run: |
+          python3 - << 'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          perms = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    '
+          s = s.replace('<application', perms + '<application', 1)
+          rec = '''<receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+              <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                  <intent-filter>
+                      <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                      <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                  </intent-filter>
+              </receiver>
+          </application>'''
+          s = s.replace('</application>', rec, 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
           if [ -f android/app/build.gradle.kts ]; then
             F=android/app/build.gradle.kts
             sed -i '0,/compileOptions {/s//compileOptions {\n        isCoreLibraryDesugaringEnabled = true/' $F
@@ -32,8 +71,8 @@ jobs:
             sed -i '0,/compileOptions {/s//compileOptions {\n        coreLibraryDesugaringEnabled true/' $F
             printf "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n" >> $F
           fi
-          flutter pub get
-          flutter build apk --release
+      - run: flutter pub get
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: verses-app-apk
